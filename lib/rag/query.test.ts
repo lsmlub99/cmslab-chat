@@ -30,6 +30,13 @@ describe("keywordTerms", () => {
     expect(terms).toContain("연차");
   });
 
+  it("구어체 연결 조사에서 품목명을 복원한다", () => {
+    expect(keywordTerms("물티슈랑 생리대 어디 있어?")).toEqual(expect.arrayContaining(["물티슈", "생리대"]));
+    expect(keywordTerms("박스랑 이면지랑 출력물이랑 어디 버려?")).toEqual(
+      expect.arrayContaining(["박스", "이면지", "출력물"]),
+    );
+  });
+
   it("질문을 만드는 군더더기는 제외한다", () => {
     const terms = keywordTerms("경조사 지원금 신청 방법 알려줘");
     expect(terms).toContain("경조사");

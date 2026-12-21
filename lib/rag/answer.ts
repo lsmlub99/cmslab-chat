@@ -1,7 +1,7 @@
 import type { Citation } from "@/lib/types";
 import { chatModel, openai } from "@/lib/openai";
 import { CONTEXT_CHAR_BUDGET, INSUFFICIENT_MARKER } from "@/lib/rag/config";
-import { HISTORY_TURNS, type HistoryTurn } from "@/lib/rag/conversation-context";
+import { relevantHistory, type HistoryTurn } from "@/lib/rag/conversation-context";
 import { redactSensitiveText } from "@/lib/rag/redact";
 
 export { buildSearchQuery, HISTORY_TURNS, type HistoryTurn } from "@/lib/rag/conversation-context";
@@ -14,9 +14,9 @@ export function answerInstructions() {
 - 근거에 없는 사내 규정, 금액, 일수, 일정, 담당자, URL을 만들어 내지 마세요.
 - 답변의 모든 문장은 근거 문서에 실제로 적혀 있어야 합니다. 회사에서 흔히 그렇게 한다는 이유로,
   또는 일반적으로 알려진 절차라는 이유로 문장을 지어내지 마세요.
-- 근거가 질문과 주제만 비슷하고 질문에 대한 답을 담고 있지 않다면, 그럴듯하게 엮지 말고
-  "${INSUFFICIENT_MARKER}" 라고만 답하세요. 억지로 답하는 것보다 모른다고 하는 편이 낫습니다.
-- 한국어로, 3~6문장 안에서 실무자가 바로 실행할 수 있게 답하세요. 절차는 "1." "2." 처럼 번호로 쓰세요.
+- 문서에 구체적인 값 대신 공식 확인 방법이나 문의처가 적혀 있으면, 그 방법을 답변으로 안내하세요.
+- 질문과 직접 관련된 내용이나 확인 방법을 모두 찾을 수 없을 때만 "${INSUFFICIENT_MARKER}" 라고 답하세요.
+- 한국어로, 질문에 대한 결론을 먼저 답하세요. 위치·비용·시간 등 실행에 필요한 조건이 근거에 있으면 함께 알려 주세요. 간단한 질문은 짧게 답하고, 절차는 "1." "2." 처럼 번호로 쓰세요.
 - 마크다운 서식을 쓰지 마세요. **굵게**, __밑줄__, \`코드\`, # 제목, 표 기호를 출력하지 마세요. 순수한 문장으로만 쓰세요.
 - 따옴표는 곧은 따옴표(")만 쓰고, 굳이 필요하지 않으면 따옴표를 쓰지 마세요.
 - URL을 답변에 적지 마세요. 관련 링크가 실제로 있으면 시스템이 답변 아래에 별도로 표시합니다.
@@ -26,8 +26,7 @@ export function answerInstructions() {
   자녀 결혼은 서로 다른 경조 기준이므로, 관계와 사건을 바꾸거나 넓혀 해석하지 마세요.
 - 누구의 가족인지에 따라 기준이 달라지는데 질문에서 관계를 확인할 수 없다면 임의로 가정하지 말고
   필요한 관계를 짧게 되물으세요.
-- 답변 마지막 줄에 실제로 사용한 출처만 [출처 1], [출처 3] 형식으로 표시하세요. 사용하지 않은 출처는 쓰지 마세요.
-- 질문과 근거가 무관하거나 답하기에 정보가 모자라면, 추측하지 말고 "${INSUFFICIENT_MARKER}" 라는 문장만 출력하세요.`;
+- 답변 마지막 줄에 실제로 사용한 출처만 [출처 1], [출처 3] 형식으로 표시하세요. 사용하지 않은 출처는 쓰지 마세요.`;
 }
 
 export function contextFor(citations: Citation[], chunks: { content: string; metadata?: Record<string, unknown> }[]) {
@@ -65,7 +64,7 @@ export async function streamAnswer(
 ) {
   const client = openai();
 
-  const messages = history.slice(-HISTORY_TURNS).flatMap(turn => [
+  const messages = relevantHistory(question, history).flatMap(turn => [
     { role: "user" as const, content: turn.question },
     { role: "assistant" as const, content: turn.answer },
   ]);
