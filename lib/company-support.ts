@@ -9,22 +9,6 @@ const COMPANY_RULES_URL = "https://drive.google.com/drive/folders/1KrUtrge9wv5Rs
 export function answerCompanySupportQuestion(question: string): CompanySupportAnswer | null {
   const value = question.trim();
 
-  if (/(주차|방문차량|차량번호|주차권|주차s*정산|차량s*등록)/u.test(value)) {
-    return {
-      answer: "사무실 이전 예정으로 주차 등록·정산 기준도 변경될 수 있어 현재 확정된 최신 절차를 안내하기 어렵습니다. 새 사무실 주차 기준이 확정되면 지식에 반영하겠습니다.",
-      category: "총무·주차",
-      links: [],
-    };
-  }
-
-  if (/(회사|사무실|본사).*(주소|위치|어디|지하철|역|찾아가|택배)|가까운\s*(지하철)?역|택배.*(주소|어디)/u.test(value)) {
-    return {
-      answer: "사무실 이전 예정으로 정확한 주소·층·택배 수령지는 확정 후 업데이트할 예정입니다. 현재 안내 가능한 가까운 지하철역은 강남역입니다.",
-      category: "회사 위치",
-      links: [],
-    };
-  }
-
   if (/(사내|회사|전체|인사|재무|보안).*(규정|사규)|규정집|취업규칙|사규/u.test(value)) {
     return {
       answer: "사내 전체 규정은 Google Drive의 사내 규정 폴더에서 확인할 수 있습니다. 규정 내용이나 적용 기준에 관한 문의는 피플앤컬처팀에 문의해 주세요.",

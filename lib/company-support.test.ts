@@ -8,9 +8,14 @@ describe("answerCompanySupportQuestion", () => {
     expect(result?.links[0]?.url).toContain("1KrUtrge9wv5RsVWrtEZPsKNn4ohFW64V");
   });
 
-  it("does not invent an address or parking process while the office move is pending", () => {
-    expect(answerCompanySupportQuestion("회사 주소가 어디야?")?.answer).toContain("강남역");
-    expect(answerCompanySupportQuestion("방문차량 주차 정산은 어디서 해?")?.answer).toContain("이전 예정");
+  it.each([
+    "회사 주소가 어디야?",
+    "가까운 지하철역은 어디야?",
+    "방문차량 주차 정산은 어디서 해?",
+    "전기차로 출근하면 주차할 수 있어?",
+    "택배는 어디에서 받아?",
+  ])("lets the knowledge search answer building questions: %s", question => {
+    expect(answerCompanySupportQuestion(question)).toBeNull();
   });
 
   it("routes purchasing to SCM and keeps the confirmed substitute-leave rule", () => {
