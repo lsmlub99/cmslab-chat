@@ -27,7 +27,8 @@ export async function expandQuestion(question: string): Promise<string> {
     const response = await openai().responses.create({
       model,
       instructions: `사내 지식 검색용으로 질문을 확장합니다.
-질문에 담긴 개념의 한국어 동의어와 사내에서 쓸 법한 정식 명칭을 나열하세요.
+질문에 담긴 개념의 한국어 동의어와 정식 명칭을 나열하세요. 문맥상 뜻이 확실한 오타와 줄임말만 바로잡으세요.
+질문에 없는 대상을 추측하거나 팀명, 사람 이름, 숫자를 바꾸지 마세요. 뜻을 확인할 수 없으면 검색어를 추가하지 마세요.
 설명 없이 검색어만 공백으로 구분해 한 줄로 출력합니다. 최대 12개 낱말.
 예) "휴가 며칠 써요?" -> 휴가 연차 연차휴가 월차 유급휴가 휴가일수 연차일수`,
       input: question,

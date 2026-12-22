@@ -12,6 +12,7 @@ import {
 } from "@/lib/existing-db";
 import { chatModel } from "@/lib/openai";
 import { buildSearchQuery, isEmptyAnswer, saysInsufficient, streamAnswer, type HistoryTurn } from "@/lib/rag/answer";
+import { resolveQuestion } from "@/lib/rag/conversation-context";
 import { errorCodeOf } from "@/lib/rag/ai-error";
 import { selectReferencedItems, selectUsedCitations, stripCitationReferences } from "@/lib/rag/citations";
 import { MATCH_COUNT, TOP_MATCH_THRESHOLD } from "@/lib/rag/config";
@@ -81,7 +82,8 @@ export async function answerKnowledgeQuestion(input: {
     return result("blocked", BLOCKED_MESSAGE, [], [], questionId, conversationId, started);
   }
 
-  const calculator = answerHrCalculator(input.question, history);
+  const { question, clarification } = resolveQuestion(input.question, history);
+  const calculator = answerHrCalculator(question, history);
   if (calculator) {
     const questionId = await insertChatLog({
       ...common,
@@ -104,7 +106,7 @@ export async function answerKnowledgeQuestion(input: {
     );
   }
 
-  const orgDirectory = await answerOrgDirectoryQuestion(input.question, history);
+  const orgDirectory = await answerOrgDirectoryQuestion(question, history);
   if (orgDirectory) {
     const questionId = await insertChatLog({
       ...common,
@@ -119,7 +121,21 @@ export async function answerKnowledgeQuestion(input: {
     return result("answered", orgDirectory.answer, [], [], questionId, conversationId, started);
   }
 
-  const companySupport = answerCompanySupportQuestion(input.question);
+  if (clarification) {
+    const questionId = await insertChatLog({
+      ...common,
+      answer: clarification,
+      category: "clarification",
+      fallback: false,
+      responseMs: Date.now() - started,
+      citationCount: 0,
+      topSimilarity: null,
+    });
+    await recordAction(input.interactionSource, false, started);
+    return result("insufficient", clarification, [], [], questionId, conversationId, started);
+  }
+
+  const companySupport = answerCompanySupportQuestion(question);
   if (companySupport) {
     const questionId = await insertChatLog({
       ...common,
@@ -142,12 +158,12 @@ export async function answerKnowledgeQuestion(input: {
     );
   }
 
-  const rows = await findKnowledge(input.question, history);
+  const rows = await findKnowledge(question, history);
   const topSimilarity = rows.length ? rows[0].similarity : null;
   const tooWeak = !rows.some(row => isStrongMatch(row, TOP_MATCH_THRESHOLD));
 
   if (tooWeak) {
-    const fallbackAnswer = await buildKnowledgeGapAnswer(input.question);
+    const fallbackAnswer = await buildKnowledgeGapAnswer(question);
     const questionId = await insertChatLog({
       ...common,
       answer: fallbackAnswer,
@@ -168,7 +184,7 @@ export async function answerKnowledgeQuestion(input: {
   let outputTokens: number | undefined;
 
   try {
-    const stream = await streamAnswer(input.question, citations, rows, history);
+    const stream = await streamAnswer(question, citations, rows, history);
     for await (const event of stream) {
       if (event.type === "response.output_text.delta") rawAnswer += event.delta;
       if (event.type === "response.completed") {
@@ -204,7 +220,7 @@ export async function answerKnowledgeQuestion(input: {
   if (isEmptyAnswer(answer)) throw new Error("답변을 생성하지 못했습니다. 다시 한번 질문해 주세요.");
 
   const insufficient = saysInsufficient(answer);
-  const finalAnswer = insufficient ? await buildKnowledgeGapAnswer(input.question) : stripCitationReferences(answer);
+  const finalAnswer = insufficient ? await buildKnowledgeGapAnswer(question) : stripCitationReferences(answer);
   const finalCitations = insufficient ? [] : selectUsedCitations(answer, citations);
   const finalLinks = insufficient ? [] : collectLinks(selectReferencedItems(answer, rows));
   const questionId = await insertChatLog({

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { chatSchema } from "@/lib/validation";
 import { hasOpenAIConfig } from "@/lib/openai";
 import { buildSearchQuery, HISTORY_TURNS, isEmptyAnswer, saysInsufficient, streamAnswer } from "@/lib/rag/answer";
+import { resolveQuestion } from "@/lib/rag/conversation-context";
 import { createStreamSanitizer } from "@/lib/rag/sanitize";
 import { listTurns } from "@/lib/conversations";
 import { readSession, readSessionCookie } from "@/lib/google-auth";
@@ -200,10 +201,11 @@ export async function POST(request: Request) {
       ? (await listTurns(activeConversation, actor))
           .filter(turn => !turn.isFallback)
           .slice(-HISTORY_TURNS)
-          .map(turn => ({ question: turn.question, answer: turn.answer }))
+          .map(({ question, answer, createdAt, clarification }) => ({ question, answer, createdAt, clarification }))
       : [];
 
-    const calculator = answerHrCalculator(question, history);
+    const { question: searchQuestion, clarification } = resolveQuestion(question, history);
+    const calculator = answerHrCalculator(searchQuestion, history);
     if (calculator) {
       const questionId = await insertChatLog({
         question,
@@ -235,7 +237,7 @@ export async function POST(request: Request) {
       return response;
     }
 
-    const orgDirectory = await answerOrgDirectoryQuestion(question, history);
+    const orgDirectory = await answerOrgDirectoryQuestion(searchQuestion, history);
     if (orgDirectory) {
       const questionId = await insertChatLog({
         question,
@@ -267,7 +269,28 @@ export async function POST(request: Request) {
       return response;
     }
 
-    const companySupport = answerCompanySupportQuestion(question);
+    if (clarification) {
+      await insertChatLog({
+        question,
+        answer: clarification,
+        category: "clarification",
+        fallback: false,
+        actor,
+        email: session?.email ?? null,
+        name: session?.name ?? null,
+        conversationId: activeConversation,
+        responseMs: Date.now() - started,
+        followup,
+        citationCount: 0,
+        topSimilarity: null,
+      });
+      await logUserAction({ action: "ask_question", success: false, latencyMs: Date.now() - started }).catch(() => undefined);
+      const response = NextResponse.json({ answer: clarification, citations: [], conversationId: activeConversation });
+      if (setUserCookie) response.headers.set("Set-Cookie", setUserCookie);
+      return response;
+    }
+
+    const companySupport = answerCompanySupportQuestion(searchQuestion);
     if (companySupport) {
       const questionId = await insertChatLog({
         question,
@@ -299,7 +322,7 @@ export async function POST(request: Request) {
       return response;
     }
 
-    const searchQuery = buildSearchQuery(question, history);
+    const searchQuery = buildSearchQuery(searchQuestion, history);
     let rows = await searchDocuments(searchQuery, MATCH_COUNT);
 
     /*
@@ -324,7 +347,7 @@ export async function POST(request: Request) {
     const tooWeak = !rows.some(row => isStrongMatch(row, TOP_MATCH_THRESHOLD));
 
     if (tooWeak) {
-      const fallbackAnswer = await buildKnowledgeGapAnswer(question);
+      const fallbackAnswer = await buildKnowledgeGapAnswer(searchQuestion);
       const questionId = await insertChatLog({
         question,
         answer: fallbackAnswer,
@@ -359,7 +382,7 @@ export async function POST(request: Request) {
      */
     const links = collectLinks(rows);
 
-    const stream = await streamAnswer(question, citations, rows, history);
+    const stream = await streamAnswer(searchQuestion, citations, rows, history);
 
     const encoder = new TextEncoder();
     const sanitizer = createStreamSanitizer();
@@ -428,7 +451,7 @@ export async function POST(request: Request) {
 
           // 모델이 "근거가 부족합니다"로 답하면 인용을 붙이지 않고 미답변으로 넘깁니다.
           const insufficient = saysInsufficient(answer);
-          const finalAnswer = insufficient ? await buildKnowledgeGapAnswer(question) : stripCitationReferences(answer);
+          const finalAnswer = insufficient ? await buildKnowledgeGapAnswer(searchQuestion) : stripCitationReferences(answer);
           const finalCitations = insufficient ? [] : selectUsedCitations(answer, citations);
 
           // 모델은 사용한 근거를 [출처 N]으로 표시하지만, 화면에는 별도 출처 목록이 있으므로

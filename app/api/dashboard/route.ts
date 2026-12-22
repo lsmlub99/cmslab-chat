@@ -53,8 +53,8 @@ async function legacyDashboard(request: Request) {
           coalesce(avg(top_similarity) filter (where top_similarity is not null), 0)::float8 as avg_similarity
         from public.chat_logs
         where created_at >= ${from} and created_at <= ${to}
-          -- 차단된 질문은 실제 이용이 아니므로 지표에서 뺍니다.
-          and coalesce(category, '') <> 'blocked'
+          -- 차단과 확인 질문은 지식 답변 집계에서 제외합니다.
+          and coalesce(category, '') not in ('blocked', 'clarification')
       `,
       sql`
         select to_char(day, 'YYYY-MM-DD') as date,
@@ -72,7 +72,7 @@ async function legacyDashboard(request: Request) {
                  count(*) filter (where not coalesce(is_fallback, false)) as answered
            from public.chat_logs
            where created_at >= ${from} and created_at <= ${to}
-             and coalesce(category, '') <> 'blocked'
+             and coalesce(category, '') not in ('blocked', 'clarification')
            group by 1
         ) as counted on counted.bucket = day::date
         order by day
@@ -83,8 +83,7 @@ async function legacyDashboard(request: Request) {
                count(*) filter (where not coalesce(is_fallback, false))::int as answered
         from public.chat_logs
         where created_at >= ${from} and created_at <= ${to}
-          -- 차단된 질문은 실제 이용이 아니므로 지표에서 뺍니다.
-          and coalesce(category, '') <> 'blocked'
+          and coalesce(category, '') not in ('blocked', 'clarification')
         group by 1
         order by questions desc, category
         limit 6
@@ -142,6 +141,7 @@ async function legacyDashboard(request: Request) {
                max(created_at) as last_at
         from public.chat_logs
         where created_at >= ${from} and created_at <= ${to} and user_email is not null
+          and coalesce(category, '') <> 'clarification'
         group by user_email
         order by questions desc, last_at desc
         limit 50
@@ -213,7 +213,7 @@ async function legacyDashboard(request: Request) {
                count(*) filter (where not coalesce(is_fallback, false) and coalesce(citation_count, 0) > 0)::int as with_citation
         from public.chat_logs
         where created_at >= ${campaignFrom} and created_at <= ${campaignTo}
-          and coalesce(category, '') <> 'blocked'
+          and coalesce(category, '') not in ('blocked', 'clarification')
           and interaction_source in ('slack_mcp', 'slack_mention', 'slack_dm')
       `,
       sql`

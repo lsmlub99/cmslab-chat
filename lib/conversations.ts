@@ -7,6 +7,7 @@ export type ConversationTurn = {
   question: string;
   answer: string;
   isFallback: boolean;
+  clarification?: boolean;
   createdAt: string;
   citations: Citation[];
 };
@@ -39,7 +40,7 @@ export async function currentUserId(request: Request) {
 export async function listTurns(conversationId: string, userId?: string): Promise<ConversationTurn[]> {
   const sql = database();
   const rows = await sql`
-    select l.id, l.user_message, l.bot_answer, coalesce(l.is_fallback, false) as is_fallback, l.created_at,
+    select l.id, l.user_message, l.bot_answer, coalesce(l.is_fallback, false) as is_fallback, l.category, l.created_at,
            coalesce(c.citations, '[]'::json) as citations
     from public.chat_logs l
     left join (
@@ -61,6 +62,7 @@ export async function listTurns(conversationId: string, userId?: string): Promis
     question: String(row.user_message),
     answer: String(row.bot_answer),
     isFallback: Boolean(row.is_fallback),
+    clarification: row.category === "clarification",
     createdAt: toIso(row.created_at),
     citations: Array.isArray(row.citations) ? (row.citations as Citation[]) : [],
   }));

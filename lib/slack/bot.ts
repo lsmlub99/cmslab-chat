@@ -67,7 +67,7 @@ export async function handleSlackMessage(message: SlackInboundMessage, callId: n
     const history = (await listTurns(conversationId, actorId))
       .filter(turn => !turn.isFallback)
       .slice(-HISTORY_TURNS)
-      .map(turn => ({ question: turn.question, answer: turn.answer }));
+      .map(({ question, answer, createdAt, clarification }) => ({ question, answer, createdAt, clarification }));
 
     const answer = await answerKnowledgeQuestion({
       question: message.question,
