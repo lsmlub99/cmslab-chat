@@ -1,9 +1,10 @@
 import type { KnowledgeAnswerResult } from "@/lib/rag/answer-service";
+import { MAX_SLACK_CITATIONS } from "../rag/numbered-followup";
 
 const MAX_MESSAGE_CHARS = 3_800;
 
 export function formatSlackAnswer(answer: KnowledgeAnswerResult) {
-  const citations = answer.citations.slice(0, 5).map((citation, index) => {
+  const citations = answer.citations.slice(0, MAX_SLACK_CITATIONS).map((citation, index) => {
     const title = escapeSlackText(citation.title);
     const page = citation.page ? ` (${citation.page}쪽)` : "";
     const url = safeHttpUrl(citation.sourceUrl);

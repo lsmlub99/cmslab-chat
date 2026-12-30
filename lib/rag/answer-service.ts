@@ -13,6 +13,7 @@ import {
 import { chatModel } from "@/lib/openai";
 import { buildSearchQuery, isEmptyAnswer, saysInsufficient, streamAnswer, type HistoryTurn } from "@/lib/rag/answer";
 import { resolveQuestion } from "@/lib/rag/conversation-context";
+import { GREETING_REPLY, isGreeting, NUMBERED_CLARIFICATION, resolveNumberedFollowup } from "@/lib/rag/numbered-followup";
 import { errorCodeOf } from "@/lib/rag/ai-error";
 import { selectReferencedItems, selectUsedCitations, stripCitationReferences } from "@/lib/rag/citations";
 import { MATCH_COUNT, TOP_MATCH_THRESHOLD } from "@/lib/rag/config";
@@ -58,7 +59,8 @@ export async function answerKnowledgeQuestion(input: {
 }): Promise<KnowledgeAnswerResult> {
   const started = Date.now();
   const conversationId = input.conversationId ?? randomUUID();
-  const history = input.history ?? [];
+  const turns = input.history ?? [];
+  const history = turns.filter(turn => !turn.isFallback);
   const common = {
     question: input.question,
     actor: input.actor,
@@ -82,8 +84,13 @@ export async function answerKnowledgeQuestion(input: {
     return result("blocked", BLOCKED_MESSAGE, [], [], questionId, conversationId, started);
   }
 
-  const { question, clarification } = resolveQuestion(input.question, history);
-  const calculator = answerHrCalculator(question, history);
+  const directSlack = input.interactionSource !== "slack_mcp";
+  const greeting = isGreeting(input.question);
+  const numbered = directSlack ? resolveNumberedFollowup(input.question, turns) : null;
+  const resolved = resolveQuestion(input.question, history);
+  const question = numbered?.question ?? resolved.question;
+  const selectedRows = numbered?.citations ? await loadNumberedSources(numbered.citations) : null;
+  const calculator = greeting || numbered ? null : answerHrCalculator(question, history);
   if (calculator) {
     const questionId = await insertChatLog({
       ...common,
@@ -106,7 +113,7 @@ export async function answerKnowledgeQuestion(input: {
     );
   }
 
-  const orgDirectory = await answerOrgDirectoryQuestion(question, history);
+  const orgDirectory = greeting || numbered ? null : await answerOrgDirectoryQuestion(question, history);
   if (orgDirectory) {
     const questionId = await insertChatLog({
       ...common,
@@ -121,6 +128,9 @@ export async function answerKnowledgeQuestion(input: {
     return result("answered", orgDirectory.answer, [], [], questionId, conversationId, started);
   }
 
+  const clarification = greeting ? GREETING_REPLY
+    : numbered ? numbered.clarification ?? (selectedRows?.length ? null : NUMBERED_CLARIFICATION)
+    : resolved.clarification;
   if (clarification) {
     const questionId = await insertChatLog({
       ...common,
@@ -135,7 +145,7 @@ export async function answerKnowledgeQuestion(input: {
     return result("insufficient", clarification, [], [], questionId, conversationId, started);
   }
 
-  const companySupport = answerCompanySupportQuestion(question);
+  const companySupport = numbered ? null : answerCompanySupportQuestion(question);
   if (companySupport) {
     const questionId = await insertChatLog({
       ...common,
@@ -158,9 +168,9 @@ export async function answerKnowledgeQuestion(input: {
     );
   }
 
-  const rows = await findKnowledge(question, history);
+  const rows = selectedRows ?? await findKnowledge(question, history);
   const topSimilarity = rows.length ? rows[0].similarity : null;
-  const tooWeak = !rows.some(row => isStrongMatch(row, TOP_MATCH_THRESHOLD));
+  const tooWeak = !selectedRows && !rows.some(row => isStrongMatch(row, TOP_MATCH_THRESHOLD));
 
   if (tooWeak) {
     const fallbackAnswer = await buildKnowledgeGapAnswer(question);
@@ -184,7 +194,7 @@ export async function answerKnowledgeQuestion(input: {
   let outputTokens: number | undefined;
 
   try {
-    const stream = await streamAnswer(question, citations, rows, history);
+    const stream = await streamAnswer(question, citations, rows, numbered ? [] : history);
     for await (const event of stream) {
       if (event.type === "response.output_text.delta") rawAnswer += event.delta;
       if (event.type === "response.completed") {
@@ -220,14 +230,16 @@ export async function answerKnowledgeQuestion(input: {
   if (isEmptyAnswer(answer)) throw new Error("답변을 생성하지 못했습니다. 다시 한번 질문해 주세요.");
 
   const insufficient = saysInsufficient(answer);
-  const finalAnswer = insufficient ? await buildKnowledgeGapAnswer(question) : stripCitationReferences(answer);
+  const finalAnswer = insufficient
+    ? numbered ? NUMBERED_CLARIFICATION : await buildKnowledgeGapAnswer(question)
+    : stripCitationReferences(answer);
   const finalCitations = insufficient ? [] : selectUsedCitations(answer, citations);
   const finalLinks = insufficient ? [] : collectLinks(selectReferencedItems(answer, rows));
   const questionId = await insertChatLog({
     ...common,
     answer: finalAnswer,
-    category: insufficient ? "fallback" : String(rows[0].metadata.category || "general"),
-    fallback: insufficient,
+    category: insufficient ? (numbered ? "clarification" : "fallback") : String(rows[0].metadata.category || "general"),
+    fallback: insufficient && !numbered,
     responseMs: Date.now() - started,
     citationCount: finalCitations.length,
     topSimilarity,
@@ -248,6 +260,28 @@ export async function answerKnowledgeQuestion(input: {
     conversationId,
     started,
   );
+}
+
+async function loadNumberedSources(citations: Citation[]): Promise<SearchRow[]> {
+  const ids = citations.map(citation => citation.id);
+  if (!ids.length) return [];
+  const rows = await database()`
+    select id, content, metadata from public.documents
+    where id = any(${ids}::bigint[]) and nullif(btrim(content), '') is not null
+  `;
+  const byId = new Map(rows.map(row => [Number(row.id), row]));
+  if (ids.some(id => !byId.has(id))) return [];
+  return citations.map(citation => {
+    const row = byId.get(citation.id)!;
+    return {
+      id: citation.id,
+      content: String(row.content),
+      metadata: row.metadata ?? {},
+      similarity: citation.similarity ?? 0,
+      matchedLexically: false,
+      keywordHits: 0,
+    };
+  });
 }
 
 async function findKnowledge(question: string, history: HistoryTurn[]) {

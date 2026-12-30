@@ -1,5 +1,58 @@
 import { describe, expect, it } from "vitest";
 import { buildSearchQuery, HISTORY_TURNS, relevantHistory, resolveQuestion } from "./conversation-context";
+import { isGreeting, NUMBERED_CLARIFICATION, resolveNumberedFollowup } from "./numbered-followup";
+
+describe("Slack numbered follow-ups", () => {
+  const previous = {
+    question: "사내 안내 자료 알려줘",
+    answer: "다음 자료를 참고해 주세요.",
+    citations: [
+      { id: 1, title: "운영 문의 보강", position: 1 },
+      { id: 2, title: "FAQ 회의 확정 답변", position: 2 },
+      { id: 3, title: "노트북 지원", position: 3 },
+    ],
+  };
+
+  it("distinguishes greetings from questions that open with a greeting", () => {
+    expect(isGreeting("안녕하세요!")).toBe(true);
+    expect(isGreeting("안녕하세요! 주차 등록은 어떻게 해요?")).toBe(false);
+  });
+
+  it.each(["1번 2번 설명", "근거 문서 1번과 2번 요약", "1번~2번 정리해줘"])(
+    "uses the sources in the preceding reply (%s)", question => {
+      const result = resolveNumberedFollowup(question, [previous]);
+      expect(result?.citations?.map(citation => citation.id)).toEqual([1, 2]);
+      expect(result?.question).toContain("운영 문의 보강");
+      expect(result?.question).not.toContain("노트북 지원");
+    },
+  );
+
+  it("does not explain unrelated documents after a greeting or reassign deleted positions", () => {
+    expect(resolveNumberedFollowup("1번 2번 설명", [{ ...previous, question: "안녕하세요" }])?.clarification)
+      .toBe(NUMBERED_CLARIFICATION);
+    const missing = { ...previous, citations: previous.citations.slice(1) };
+    expect(resolveNumberedFollowup("1번 설명", [missing])?.clarification).toBe(NUMBERED_CLARIFICATION);
+    expect(resolveNumberedFollowup("2번 설명", [missing])?.citations?.map(citation => citation.id)).toEqual([2]);
+    expect(resolveNumberedFollowup("1번 설명")?.clarification).toBe(NUMBERED_CLARIFICATION);
+  });
+
+  it("asks which list when the answer body and source list both have numbers", () => {
+    const numbered = { ...previous, answer: "1. 방문 조건\n2. 주차 등록\n3. 정산 방법" };
+    const choice = resolveNumberedFollowup("1번 설명", [numbered])?.clarification;
+    expect(choice).toContain("항목 번호");
+    const result = resolveNumberedFollowup("답변 2번 설명", [numbered]);
+    expect(result?.question).toContain("2. 주차 등록");
+    expect(result?.question).not.toContain("정산 방법");
+    expect(resolveNumberedFollowup("출처 2번 요약", [
+      numbered, { question: "1번 설명", answer: choice!, clarification: true },
+    ])?.citations?.map(citation => citation.id)).toEqual([2]);
+  });
+
+  it("preserves standalone questions that start with an ordinary number", () => {
+    expect(resolveNumberedFollowup("1번 출구에서 사옥까지 얼마나 걸려?", [previous])).toBeNull();
+    expect(resolveNumberedFollowup("2번 회의실 예약 어떻게 해?", [previous])).toBeNull();
+  });
+});
 
 describe("conversation context", () => {
   it("keeps enough recent turns for multi-step follow-up questions", () => {

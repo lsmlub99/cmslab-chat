@@ -65,9 +65,8 @@ export async function handleSlackMessage(message: SlackInboundMessage, callId: n
       ? `slack:${workspace}:${message.channelId}:dm`
       : `slack:${workspace}:${message.channelId}:${message.threadTs ?? message.eventTs}`;
     const history = (await listTurns(conversationId, actorId))
-      .filter(turn => !turn.isFallback)
-      .slice(-HISTORY_TURNS)
-      .map(({ question, answer, createdAt, clarification }) => ({ question, answer, createdAt, clarification }));
+      .filter((turn, index, turns) => !turn.isFallback || index === turns.length - 1)
+      .slice(-HISTORY_TURNS);
 
     const answer = await answerKnowledgeQuestion({
       question: message.question,

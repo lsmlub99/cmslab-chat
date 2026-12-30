@@ -9,7 +9,7 @@ export type ConversationTurn = {
   isFallback: boolean;
   clarification?: boolean;
   createdAt: string;
-  citations: Citation[];
+  citations: Array<Citation & { position?: number }>;
 };
 
 export type ConversationSummary = {
@@ -46,7 +46,8 @@ export async function listTurns(conversationId: string, userId?: string): Promis
     left join (
       select chat_log_id,
              json_agg(json_build_object(
-               'id', document_id, 'title', title, 'sourceUrl', source_url, 'similarity', similarity
+               'id', document_id, 'title', title, 'sourceUrl', source_url, 'similarity', similarity,
+               'position', position + 1
              ) order by position) as citations
       from public.chat_log_citations
       group by chat_log_id

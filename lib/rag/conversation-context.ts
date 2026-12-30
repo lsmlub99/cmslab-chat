@@ -1,6 +1,14 @@
 import { normalizeQuestion } from "./question-normalization";
+import type { Citation } from "../types";
 
-export type HistoryTurn = { question: string; answer: string; createdAt?: string; clarification?: boolean };
+export type HistoryTurn = {
+  question: string;
+  answer: string;
+  createdAt?: string;
+  clarification?: boolean;
+  isFallback?: boolean;
+  citations?: Array<Citation & { position?: number }>;
+};
 
 /**
  * 전체 대화는 DB에 남기되, 매 요청에는 최근 대화만 전달해 토큰 사용량과 응답 지연을 제한합니다.
