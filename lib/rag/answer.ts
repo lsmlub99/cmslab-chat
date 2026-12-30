@@ -26,7 +26,8 @@ export function answerInstructions() {
   자녀 결혼은 서로 다른 경조 기준이므로, 관계와 사건을 바꾸거나 넓혀 해석하지 마세요.
 - 누구의 가족인지에 따라 기준이 달라지는데 질문에서 관계를 확인할 수 없다면 임의로 가정하지 말고
   필요한 관계를 짧게 되물으세요.
-- 답변 마지막 줄에 실제로 사용한 출처만 [출처 1], [출처 3] 형식으로 표시하세요. 사용하지 않은 출처는 쓰지 마세요.`;
+- 문서를 근거로 안내했다면 마지막 줄에 실제로 사용한 출처를 [출처 1], [출처 3] 형식으로 표시하세요.
+- 인사나 추가 정보를 묻는 말만 했다면 출처 표시를 쓰지 마세요.`;
 }
 
 export function contextFor(citations: Citation[], chunks: { content: string; metadata?: Record<string, unknown> }[]) {

@@ -4,6 +4,7 @@ import { chatSchema } from "@/lib/validation";
 import { hasOpenAIConfig } from "@/lib/openai";
 import { buildSearchQuery, HISTORY_TURNS, isEmptyAnswer, saysInsufficient, streamAnswer } from "@/lib/rag/answer";
 import { resolveQuestion } from "@/lib/rag/conversation-context";
+import { GREETING_REPLY, isGreeting } from "@/lib/rag/numbered-followup";
 import { createStreamSanitizer } from "@/lib/rag/sanitize";
 import { listTurns } from "@/lib/conversations";
 import { readSession, readSessionCookie } from "@/lib/google-auth";
@@ -205,7 +206,8 @@ export async function POST(request: Request) {
       : [];
 
     const { question: searchQuestion, clarification } = resolveQuestion(question, history);
-    const calculator = answerHrCalculator(searchQuestion, history);
+    const greeting = isGreeting(question);
+    const calculator = greeting ? null : answerHrCalculator(searchQuestion, history);
     if (calculator) {
       const questionId = await insertChatLog({
         question,
@@ -237,7 +239,7 @@ export async function POST(request: Request) {
       return response;
     }
 
-    const orgDirectory = await answerOrgDirectoryQuestion(searchQuestion, history);
+    const orgDirectory = greeting ? null : await answerOrgDirectoryQuestion(searchQuestion, history);
     if (orgDirectory) {
       const questionId = await insertChatLog({
         question,
@@ -269,10 +271,11 @@ export async function POST(request: Request) {
       return response;
     }
 
-    if (clarification) {
+    const conversationalReply = greeting ? GREETING_REPLY : clarification;
+    if (conversationalReply) {
       await insertChatLog({
         question,
-        answer: clarification,
+        answer: conversationalReply,
         category: "clarification",
         fallback: false,
         actor,
@@ -285,7 +288,7 @@ export async function POST(request: Request) {
         topSimilarity: null,
       });
       await logUserAction({ action: "ask_question", success: false, latencyMs: Date.now() - started }).catch(() => undefined);
-      const response = NextResponse.json({ answer: clarification, citations: [], conversationId: activeConversation });
+      const response = NextResponse.json({ answer: conversationalReply, citations: [], conversationId: activeConversation });
       if (setUserCookie) response.headers.set("Set-Cookie", setUserCookie);
       return response;
     }
@@ -375,13 +378,6 @@ export async function POST(request: Request) {
 
     const citations = toCitations(rows);
 
-    /*
-     * 관련 링크는 근거 문서에서 직접 뽑습니다.
-     * 모델에게 URL을 받아쓰게 하면 긴 문서 ID를 중간에서 잘라먹어
-     * 열리지 않는 링크가 됩니다(실제로 44자 ID가 27자에서 끊겼습니다).
-     */
-    const links = collectLinks(rows);
-
     const stream = await streamAnswer(searchQuestion, citations, rows, history);
 
     const encoder = new TextEncoder();
@@ -417,7 +413,7 @@ export async function POST(request: Request) {
         const send = (event: string, data: unknown) =>
           controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
 
-        send("meta", { conversationId: activeConversation, citations, links });
+        send("meta", { conversationId: activeConversation });
 
         try {
           for await (const event of stream) {

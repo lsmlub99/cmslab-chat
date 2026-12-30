@@ -14,11 +14,15 @@ describe("selectUsedCitations", () => {
     ]);
   });
 
-  it("falls back to all unique sources when the model omits references", () => {
-    expect(selectUsedCitations("안내입니다.", citations)).toEqual([
-      citations[0],
-      citations[1],
-    ]);
+  it("does not present search candidates as sources when the reply cites nothing", () => {
+    expect(selectUsedCitations("안녕하세요. 무엇을 도와드릴까요?", citations)).toEqual([]);
+    expect(selectUsedCitations("어느 가족의 경조사인지 알려 주시겠어요?", citations)).toEqual([]);
+  });
+
+  it("drops accidental citation markers on a bare offer to help", () => {
+    expect(selectUsedCitations("안녕하세요. 무엇을 도와드릴까요? [출처 1]", citations)).toEqual([]);
+    expect(selectUsedCitations("안녕하세요. 입차 전에 차량을 등록해 주세요. [출처 1]", citations))
+      .toEqual([citations[0]]);
   });
 });
 
@@ -28,6 +32,10 @@ describe("selectReferencedItems", () => {
       citations[0],
       citations[2],
     ]);
+  });
+  it("does not expose links from uncited or invalid references", () => {
+    expect(selectReferencedItems("어떤 내용을 찾으시나요?", citations)).toEqual([]);
+    expect(selectReferencedItems("문의 유형을 알려 주세요. [출처 0], [출처 9]", citations)).toEqual([]);
   });
 });
 
